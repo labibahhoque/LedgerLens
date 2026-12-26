@@ -1,3 +1,5 @@
+mock-provider:
+  webhook-secret: ${MOCK_PROVIDER_WEBHOOK_SECRET:}
 spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/ledgerlens
@@ -17,3 +19,7 @@ spring:
     redis:
       host: localhost
       port: 6379
+  
+  outbox:
+    worker:
+      fixed-delay-ms: 5000

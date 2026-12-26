@@ -1,6 +1,5 @@
-
 services:
-    redis:
+  redis:
     image: redis:7
     container_name: ledgerlens-redis
     restart: unless-stopped

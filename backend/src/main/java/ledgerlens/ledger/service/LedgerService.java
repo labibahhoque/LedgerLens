@@ -3,7 +3,7 @@ package ledgerlens.ledger.service;
 import ledgerlens.ledger.dto.*;
 import ledgerlens.ledger.entity.*;
 import ledgerlens.ledger.repository.*;
-
+import ledgerlens.payment.entity.Payment;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,236 +13,259 @@ import java.util.UUID;
 @Service
 public class LedgerService {
 
-    private final TransactionRepository transactionRepository;
-    private final JournalEntryRepository journalEntryRepository;
+        private final TransactionRepository transactionRepository;
+        private final JournalEntryRepository journalEntryRepository;
 
-    public LedgerService(
-            TransactionRepository transactionRepository,
-            JournalEntryRepository journalEntryRepository
-    ) {
-        this.transactionRepository = transactionRepository;
-        this.journalEntryRepository = journalEntryRepository;
-    }
-
-    @Transactional
-    public TransactionResponse createTransaction(
-            CreateTransactionRequest request
-    ) {
-
-
-        if (request.getDebitAccountId()
-                .equals(request.getCreditAccountId())) {
-            throw new IllegalArgumentException(
-                    "Debit and credit accounts must be different"
-            );
+        public LedgerService(
+                        TransactionRepository transactionRepository,
+                        JournalEntryRepository journalEntryRepository) {
+                this.transactionRepository = transactionRepository;
+                this.journalEntryRepository = journalEntryRepository;
         }
 
-        if (request.getAmount() == null || request.getAmount() <= 0) {
-            throw new IllegalArgumentException(
-                    "Transaction amount must be positive"
-            );
+        @Transactional
+        public TransactionResponse createTransaction(
+                        CreateTransactionRequest request) {
+
+                if (request.getDebitAccountId()
+                                .equals(request.getCreditAccountId())) {
+                        throw new IllegalArgumentException(
+                                        "Debit and credit accounts must be different");
+                }
+
+                if (request.getAmount() == null || request.getAmount() <= 0) {
+                        throw new IllegalArgumentException(
+                                        "Transaction amount must be positive");
+                }
+
+                Transaction transaction = new Transaction();
+
+                transaction.setTransactionReference(
+                                "TXN-" + UUID.randomUUID());
+
+                transaction.setDescription(request.getDescription());
+                transaction.setStatus(TransactionStatus.DRAFT);
+
+                JournalEntry debitEntry = new JournalEntry();
+
+                debitEntry.setAccountId(request.getDebitAccountId());
+                debitEntry.setEntryType(EntryType.DEBIT);
+                debitEntry.setAmount(request.getAmount());
+
+                transaction.addJournalEntry(debitEntry);
+
+                JournalEntry creditEntry = new JournalEntry();
+
+                creditEntry.setAccountId(request.getCreditAccountId());
+                creditEntry.setEntryType(EntryType.CREDIT);
+                creditEntry.setAmount(request.getAmount());
+
+                transaction.addJournalEntry(creditEntry);
+
+                validateBalanced(transaction);
+
+                transaction.setStatus(TransactionStatus.POSTED);
+
+                Transaction savedTransaction = transactionRepository.save(transaction);
+
+                return convertToResponse(savedTransaction);
         }
 
+        @Transactional
+        public TransactionResponse createPaymentTransaction(Payment payment) {
 
-        Transaction transaction = new Transaction();
+                if (payment.getSourceAccountId() == null ||
+                                payment.getDestinationAccountId() == null) {
+                        throw new IllegalArgumentException(
+                                        "Payment accounts must be provided");
+                }
 
-        transaction.setTransactionReference(
-                "TXN-" + UUID.randomUUID()
-        );
+                if (payment.getAmount() == null || payment.getAmount() <= 0) {
+                        throw new IllegalArgumentException(
+                                        "Payment amount must be positive");
+                }
 
-        transaction.setDescription(request.getDescription());
-        transaction.setStatus(TransactionStatus.DRAFT);
+                if (payment.getSourceAccountId()
+                                .equals(payment.getDestinationAccountId())) {
+                        throw new IllegalArgumentException(
+                                        "Source and destination accounts must be different");
+                }
 
+                Transaction transaction = new Transaction();
 
-        JournalEntry debitEntry = new JournalEntry();
+                transaction.setTransactionReference(
+                                "PAY-" + UUID.randomUUID());
 
-        debitEntry.setAccountId(request.getDebitAccountId());
-        debitEntry.setEntryType(EntryType.DEBIT);
-        debitEntry.setAmount(request.getAmount());
+                transaction.setDescription(
+                                "Ledger posting for payment ID: " + payment.getId());
 
-        transaction.addJournalEntry(debitEntry);
+                transaction.setStatus(TransactionStatus.DRAFT);
 
-        JournalEntry creditEntry = new JournalEntry();
+              
+                JournalEntry debitEntry = new JournalEntry();
+                debitEntry.setAccountId(payment.getSourceAccountId());
+                debitEntry.setEntryType(EntryType.DEBIT);
+                debitEntry.setAmount(payment.getAmount());
 
-        creditEntry.setAccountId(request.getCreditAccountId());
-        creditEntry.setEntryType(EntryType.CREDIT);
-        creditEntry.setAmount(request.getAmount());
+                transaction.addJournalEntry(debitEntry);
 
-        transaction.addJournalEntry(creditEntry);
+                
+                JournalEntry creditEntry = new JournalEntry();
+                creditEntry.setAccountId(payment.getDestinationAccountId());
+                creditEntry.setEntryType(EntryType.CREDIT);
+                creditEntry.setAmount(payment.getAmount());
 
-        validateBalanced(transaction);
+                transaction.addJournalEntry(creditEntry);
 
-        transaction.setStatus(TransactionStatus.POSTED);
+        
+                validateBalanced(transaction);
 
-        Transaction savedTransaction =
-                transactionRepository.save(transaction);
+                transaction.setStatus(TransactionStatus.POSTED);
 
-        return convertToResponse(savedTransaction);
-    }
+                Transaction savedTransaction = transactionRepository.save(transaction);
 
-
-    private void validateBalanced(Transaction transaction) {
-
-        long totalDebits = 0;
-        long totalCredits = 0;
-
-        for (JournalEntry entry : transaction.getJournalEntries()) {
-
-            if (entry.getAmount() == null || entry.getAmount() <= 0) {
-                throw new IllegalArgumentException(
-                        "Journal entry amount must be positive"
-                );
-            }
-
-            if (entry.getEntryType() == EntryType.DEBIT) {
-                totalDebits = Math.addExact(
-                        totalDebits, entry.getAmount()
-                );
-            } else if (entry.getEntryType() == EntryType.CREDIT) {
-                totalCredits = Math.addExact(
-                        totalCredits, entry.getAmount()
-                );
-            }
+                return convertToResponse(savedTransaction);
         }
 
-        if (totalDebits == 0 || totalCredits == 0
-                || totalDebits != totalCredits) {
-            throw new IllegalArgumentException(
-                    "Transaction is not balanced"
-            );
-        }
-    }
+        private void validateBalanced(Transaction transaction) {
 
-    @Transactional(readOnly = true)
-    public TransactionResponse getTransaction(Long id) {
+                long totalDebits = 0;
+                long totalCredits = 0;
 
-        Transaction transaction = transactionRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException(
-                        "Transaction not found: " + id
-                ));
+                for (JournalEntry entry : transaction.getJournalEntries()) {
 
-        return convertToResponse(transaction);
-    }
+                        if (entry.getAmount() == null || entry.getAmount() <= 0) {
+                                throw new IllegalArgumentException(
+                                                "Journal entry amount must be positive");
+                        }
 
+                        if (entry.getEntryType() == EntryType.DEBIT) {
+                                totalDebits = Math.addExact(
+                                                totalDebits, entry.getAmount());
+                        } else if (entry.getEntryType() == EntryType.CREDIT) {
+                                totalCredits = Math.addExact(
+                                                totalCredits, entry.getAmount());
+                        }
+                }
 
-    @Transactional(readOnly = true)
-    public List<TransactionResponse> getTransactionHistory() {
-
-        return transactionRepository
-                .findAllByOrderByCreatedAtDesc()
-                .stream()
-                .map(this::convertToResponse)
-                .toList();
-    }
-
-
-
-    @Transactional(readOnly = true)
-    public List<JournalEntryResponse> getAccountEntries(Long accountId) {
-
-        return journalEntryRepository
-                .findByAccountIdOrderByCreatedAtDesc(accountId)
-                .stream()
-                .map(this::convertJournalEntry)
-                .toList();
-    }
-
-
-    @Transactional
-    public TransactionResponse reverseTransaction(Long originalId) {
-
-        Transaction original = transactionRepository.findById(originalId)
-                .orElseThrow(() -> new RuntimeException(
-                        "Original transaction not found"
-                ));
-
-        if (original.getStatus() != TransactionStatus.POSTED) {
-            throw new IllegalArgumentException(
-                    "Only posted transactions can be reversed"
-            );
+                if (totalDebits == 0 || totalCredits == 0
+                                || totalDebits != totalCredits) {
+                        throw new IllegalArgumentException(
+                                        "Transaction is not balanced");
+                }
         }
 
-        if (transactionRepository.existsByReversalOf_Id(originalId)) {
-            throw new IllegalArgumentException(
-                    "Transaction has already been reversed"
-            );
+        @Transactional(readOnly = true)
+        public TransactionResponse getTransaction(Long id) {
+
+                Transaction transaction = transactionRepository.findById(id)
+                                .orElseThrow(() -> new RuntimeException(
+                                                "Transaction not found: " + id));
+
+                return convertToResponse(transaction);
         }
 
-        Transaction reversal = new Transaction();
+        @Transactional(readOnly = true)
+        public List<TransactionResponse> getTransactionHistory() {
 
-        reversal.setTransactionReference(
-                "REV-" + UUID.randomUUID()
-        );
-
-        reversal.setDescription(
-                "Reversal of " + original.getTransactionReference()
-        );
-
-        reversal.setStatus(TransactionStatus.DRAFT);
-        reversal.setReversalOf(original);
-
-
-        for (JournalEntry originalEntry : original.getJournalEntries()) {
-
-            JournalEntry reversalEntry = new JournalEntry();
-
-            reversalEntry.setAccountId(originalEntry.getAccountId());
-
-            reversalEntry.setEntryType(
-                    originalEntry.getEntryType() == EntryType.DEBIT
-                            ? EntryType.CREDIT
-                            : EntryType.DEBIT
-            );
-
-            reversalEntry.setAmount(originalEntry.getAmount());
-
-            reversal.addJournalEntry(reversalEntry);
+                return transactionRepository
+                                .findAllByOrderByCreatedAtDesc()
+                                .stream()
+                                .map(this::convertToResponse)
+                                .toList();
         }
 
-        validateBalanced(reversal);
+        @Transactional(readOnly = true)
+        public List<JournalEntryResponse> getAccountEntries(Long accountId) {
 
-        reversal.setStatus(TransactionStatus.POSTED);
+                return journalEntryRepository
+                                .findByAccountIdOrderByCreatedAtDesc(accountId)
+                                .stream()
+                                .map(this::convertJournalEntry)
+                                .toList();
+        }
 
-        original.setStatus(TransactionStatus.REVERSED);
+        @Transactional
+        public TransactionResponse reverseTransaction(Long originalId) {
 
-        transactionRepository.save(original);
+                Transaction original = transactionRepository.findById(originalId)
+                                .orElseThrow(() -> new RuntimeException(
+                                                "Original transaction not found"));
 
-        Transaction savedReversal =
-                transactionRepository.save(reversal);
+                if (original.getStatus() != TransactionStatus.POSTED) {
+                        throw new IllegalArgumentException(
+                                        "Only posted transactions can be reversed");
+                }
 
-        return convertToResponse(savedReversal);
-    }
+                if (transactionRepository.existsByReversalOf_Id(originalId)) {
+                        throw new IllegalArgumentException(
+                                        "Transaction has already been reversed");
+                }
 
-    private TransactionResponse convertToResponse(
-            Transaction transaction
-    ) {
+                Transaction reversal = new Transaction();
 
-        List<JournalEntryResponse> entries =
-                transaction.getJournalEntries()
-                        .stream()
-                        .map(this::convertJournalEntry)
-                        .toList();
+                reversal.setTransactionReference(
+                                "REV-" + UUID.randomUUID());
 
-        return new TransactionResponse(
-                transaction.getId(),
-                transaction.getTransactionReference(),
-                transaction.getDescription(),
-                transaction.getStatus(),
-                transaction.getCreatedAt(),
-                entries
-        );
-    }
+                reversal.setDescription(
+                                "Reversal of " + original.getTransactionReference());
 
+                reversal.setStatus(TransactionStatus.DRAFT);
+                reversal.setReversalOf(original);
 
-    private JournalEntryResponse convertJournalEntry(
-            JournalEntry entry
-    ) {
+                for (JournalEntry originalEntry : original.getJournalEntries()) {
 
-        return new JournalEntryResponse(
-                entry.getId(),
-                entry.getAccountId(),
-                entry.getEntryType(),
-                entry.getAmount()
-        );
-    }
+                        JournalEntry reversalEntry = new JournalEntry();
+
+                        reversalEntry.setAccountId(originalEntry.getAccountId());
+
+                        reversalEntry.setEntryType(
+                                        originalEntry.getEntryType() == EntryType.DEBIT
+                                                        ? EntryType.CREDIT
+                                                        : EntryType.DEBIT);
+
+                        reversalEntry.setAmount(originalEntry.getAmount());
+
+                        reversal.addJournalEntry(reversalEntry);
+                }
+
+                validateBalanced(reversal);
+
+                reversal.setStatus(TransactionStatus.POSTED);
+
+                original.setStatus(TransactionStatus.REVERSED);
+
+                transactionRepository.save(original);
+
+                Transaction savedReversal = transactionRepository.save(reversal);
+
+                return convertToResponse(savedReversal);
+        }
+
+        private TransactionResponse convertToResponse(
+                        Transaction transaction) {
+
+                List<JournalEntryResponse> entries = transaction.getJournalEntries()
+                                .stream()
+                                .map(this::convertJournalEntry)
+                                .toList();
+
+                return new TransactionResponse(
+                                transaction.getId(),
+                                transaction.getTransactionReference(),
+                                transaction.getDescription(),
+                                transaction.getStatus(),
+                                transaction.getCreatedAt(),
+                                entries);
+        }
+
+        private JournalEntryResponse convertJournalEntry(
+                        JournalEntry entry) {
+
+                return new JournalEntryResponse(
+                                entry.getId(),
+                                entry.getAccountId(),
+                                entry.getEntryType(),
+                                entry.getAmount());
+        }
 }
